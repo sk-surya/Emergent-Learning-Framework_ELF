@@ -1,6 +1,6 @@
 # Mid-Stream Semantic Memory
 
-**Version:** 0.7.0  
+**Version:** 0.6.3
 **Status:** Active  
 **Related Issues:** [#98 - Heuristics Not Applied During Plan Creation](https://github.com/Spacehunterz/Emergent-Learning-Framework_ELF/issues/98)
 
@@ -36,7 +36,7 @@ Extracts the last 1500 characters from Claude's most recent thinking block, embe
 1. Hook fires before tool execution
 2. Reads conversation transcript
 3. Extracts thinking content
-4. Embeds using `sentence-transformers` (all-MiniLM-L6-v2)
+4. Embeds using Ollama (`nomic-embed-text`, 768 dimensions)
 5. Searches heuristics DB for semantic similarity
 6. Injects top-3 relevant heuristics via `additionalContext`
 
@@ -142,10 +142,11 @@ Prevents the same heuristic from being injected repeatedly.
 ### Prerequisites
 
 ```bash
-# Install sentence-transformers (optional but recommended)
-pip install sentence-transformers
+# Install Ollama for semantic embeddings (recommended)
+# See: https://ollama.com/download
+ollama pull nomic-embed-text
 
-# Without it, falls back to keyword-based matching
+# Without it, falls back to OpenAI (if API key) or keyword matching
 ```
 
 ### Hook Installation
@@ -360,8 +361,8 @@ Enable thinking blocks in Claude Code so the hook has content to extract:
 -- Optional: Pre-compute heuristic embeddings
 CREATE TABLE heuristic_embeddings (
     heuristic_id INTEGER PRIMARY KEY,
-    embedding BLOB,           -- 384-dim float32 array
-    model_version TEXT,       -- 'all-MiniLM-L6-v2'
+    embedding BLOB,           -- 768-dim float32 array
+    model_version TEXT,       -- 'nomic-embed-text'
     updated_at TIMESTAMP,
     FOREIGN KEY (heuristic_id) REFERENCES heuristics(id)
 );
@@ -534,7 +535,8 @@ PLAN_BOOST_PATTERNS = [
 
 ## Changelog
 
-### 0.7.0 (2026-01-28)
+### 0.6.3 (2026-01-29)
+- 🔄 Migrated from sentence-transformers to Ollama (nomic-embed-text)
 - ✨ Initial release
 - ✨ Semantic heuristic injection
 - ✨ Plan mode detection & boosting

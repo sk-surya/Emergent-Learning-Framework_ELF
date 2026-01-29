@@ -11,7 +11,9 @@ import os
 import asyncio
 from pathlib import Path
 
-elf_base = Path(__file__).parent.parent.parent.parent
+# Hook is at: emergent-learning/hooks/learning-loop/user_prompt_inject_context.py
+# So we need 3 parent levels to get to emergent-learning/
+elf_base = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(elf_base / "src" / "query"))
 
 from core import QuerySystem
