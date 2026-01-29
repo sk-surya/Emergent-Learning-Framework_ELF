@@ -10,8 +10,9 @@ aiofiles>=23.0.0
 # Async HTTP client (for Ollama embeddings)
 aiohttp>=3.8.0
 
-# Numerical operations (for embeddings)
+# Numerical operations (for embeddings and statistics)
 numpy>=1.21.0
+scipy>=1.7.0
 
 # Note: The dashboard has additional dependencies in dashboard-app/backend/requirements.txt
 
