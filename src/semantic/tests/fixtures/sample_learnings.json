@@ -1,0 +1,72 @@
+[
+  {
+    "type": "HEURISTIC",
+    "content": "When SQLite migrations fail with 'no such column', check if the column exists under a different name before assuming it's missing",
+    "context": "Domain: database",
+    "confidence": 0.85,
+    "session_source": "fixture"
+  },
+  {
+    "type": "SUCCESS",
+    "content": "Multi-stage Docker builds reduce final image size by 90%",
+    "context": "Domain: devops",
+    "confidence": 0.95,
+    "session_source": "fixture"
+  },
+  {
+    "type": "FAILURE",
+    "content": "Using --no-verify flag on git commit bypasses pre-commit hooks and can lead to broken commits",
+    "context": "Domain: git",
+    "confidence": 0.9,
+    "session_source": "fixture"
+  },
+  {
+    "type": "HEURISTIC",
+    "content": "Use pytest fixtures for test setup instead of setUp/tearDown methods for better composability",
+    "context": "Domain: testing",
+    "confidence": 0.88,
+    "session_source": "fixture"
+  },
+  {
+    "type": "SUCCESS",
+    "content": "Implementing WAL mode in SQLite enables concurrent reads while writing",
+    "context": "Domain: database",
+    "confidence": 0.92,
+    "session_source": "fixture"
+  },
+  {
+    "type": "HEURISTIC",
+    "content": "Break it before shipping it - test destructively, assume failure modes",
+    "context": "Domain: testing",
+    "confidence": 0.95,
+    "session_source": "fixture"
+  },
+  {
+    "type": "FAILURE",
+    "content": "Storing embeddings as JSON text instead of BLOB increases database size by 40%",
+    "context": "Domain: database",
+    "confidence": 0.87,
+    "session_source": "fixture"
+  },
+  {
+    "type": "HEURISTIC",
+    "content": "Use cosine similarity threshold of 0.45 for semantic search to balance precision and recall",
+    "context": "Domain: ml",
+    "confidence": 0.83,
+    "session_source": "fixture"
+  },
+  {
+    "type": "SUCCESS",
+    "content": "Background task processing with celery reduces API response times by 70%",
+    "context": "Domain: architecture",
+    "confidence": 0.91,
+    "session_source": "fixture"
+  },
+  {
+    "type": "HEURISTIC",
+    "content": "Document failures immediately while details are fresh to capture accurate context",
+    "context": "Domain: learning",
+    "confidence": 0.94,
+    "session_source": "fixture"
+  }
+]
