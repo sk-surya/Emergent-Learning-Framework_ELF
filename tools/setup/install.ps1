@@ -984,6 +984,47 @@ $elfContent
     }
 }
 
+function Install-Ollama {
+    # Install Ollama and pull the embedding model
+    Write-Host "  Checking Ollama installation..." -ForegroundColor Yellow
+
+    if (Get-Command ollama -ErrorAction SilentlyContinue) {
+        Write-Host "  Ollama is installed" -ForegroundColor Green
+
+        # Check if nomic-embed-text model is available
+        $ollamaList = ollama list 2>$null
+        if ($ollamaList -match "nomic-embed-text") {
+            Write-Host "  nomic-embed-text model is ready" -ForegroundColor Green
+        }
+        else {
+            Write-Host "  Pulling nomic-embed-text model (this may take a moment)..." -ForegroundColor Yellow
+            try {
+                $pullOutput = ollama pull nomic-embed-text 2>&1
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "  nomic-embed-text model installed" -ForegroundColor Green
+                }
+                else {
+                    Write-Host "  Warning: Could not pull nomic-embed-text model" -ForegroundColor Yellow
+                    Write-Host "  You can install it manually with: ollama pull nomic-embed-text" -ForegroundColor Yellow
+                }
+            }
+            catch {
+                Write-Host "  Warning: Could not pull nomic-embed-text model" -ForegroundColor Yellow
+            }
+        }
+    }
+    else {
+        Write-Host "  Ollama is not installed" -ForegroundColor Yellow
+        Write-Host "  For semantic search, install Ollama from:" -ForegroundColor Cyan
+        Write-Host "    https://ollama.com/download/windows" -ForegroundColor White
+        Write-Host ""
+        Write-Host "  Then pull the embedding model:" -ForegroundColor Cyan
+        Write-Host "    ollama pull nomic-embed-text" -ForegroundColor White
+        Write-Host ""
+        Write-Host "  ELF will use keyword fallback until Ollama is available" -ForegroundColor Yellow
+    }
+}
+
 function Install-GitHooks {
     # Install git pre-commit hook enforcement
     # Priority: REPO_ROOT (dev env) -> ELF_DIR (if it happens to be a git repo)
@@ -1013,6 +1054,7 @@ function Install-GitHooks {
 }
 
 Install-GitHooks
+Install-Ollama
 
 # === DONE ===
 Write-Host ""

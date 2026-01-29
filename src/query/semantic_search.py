@@ -1,12 +1,13 @@
 """
-Semantic search utilities for embedding-based heuristic retrieval (Option B).
+Semantic search utilities for embedding-based heuristic retrieval.
 
-Uses lightweight local embeddings (sentence-transformers or similar) to enable
-semantic matching between task descriptions and heuristics.
+Uses Ollama local embeddings (nomic-embed-text) to enable semantic matching
+between task descriptions and heuristics. Falls back to OpenAI if available,
+or keyword matching as final fallback.
 
 Usage:
     from semantic_search import SemanticSearcher
-    
+
     searcher = await SemanticSearcher.create()
     results = await searcher.find_relevant_heuristics(
         task="Refactor authentication module",
@@ -22,13 +23,13 @@ from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 import numpy as np
 
-# Try to import embedding libraries
+# Import shared Ollama embedder
 try:
-    from sentence_transformers import SentenceTransformer
-    SENTENCE_TRANSFORMERS_AVAILABLE = True
+    from query.ollama_embedder import OllamaEmbedder, ollama_available
 except ImportError:
-    SENTENCE_TRANSFORMERS_AVAILABLE = False
+    from ollama_embedder import OllamaEmbedder, ollama_available
 
+# Try to import OpenAI for fallback
 try:
     import openai
     OPENAI_AVAILABLE = True
@@ -44,43 +45,48 @@ except ImportError:
     from exceptions import QuerySystemError, DatabaseError
 
 
+# Cache version - increment when embedding model changes to invalidate old cache
+CACHE_VERSION = 2
+
+
 class SemanticSearcher:
     """
     Semantic search for heuristics using embeddings.
-    
-    Supports multiple embedding backends:
-    - sentence-transformers (local, fast, no API calls)
-    - OpenAI embeddings (if API key available)
-    - Simple keyword fallback (if no embeddings available)
-    
+
+    Supports multiple embedding backends with graceful fallback:
+    1. Ollama with nomic-embed-text (local, fast, no API calls) - PRIMARY
+    2. OpenAI embeddings (if API key available) - FALLBACK
+    3. Simple keyword matching (always works) - FINAL FALLBACK
+
     Embeddings are cached to avoid recomputation.
     """
-    
-    # Default model - small, fast, good for semantic similarity
-    DEFAULT_MODEL = 'all-MiniLM-L6-v2'
-    
+
+    # Default model - nomic-embed-text via Ollama
+    DEFAULT_MODEL = 'nomic-embed-text'
+
     # Embedding cache directory
     CACHE_DIR = '.embedding_cache'
-    
+
     def __init__(self, base_path: Optional[Path] = None, model_name: Optional[str] = None):
         """
         Initialize semantic searcher (use create() for async init).
-        
+
         Args:
             base_path: Base path for cache storage
             model_name: Embedding model name (defaults to DEFAULT_MODEL)
         """
         self.base_path = base_path or Path.home() / '.claude' / 'emergent-learning'
         self.model_name = model_name or self.DEFAULT_MODEL
-        self.model = None
-        self.embedding_dim = 384  # Default for all-MiniLM-L6-v2
+        self._embedder: Optional[OllamaEmbedder] = None
+        self.embedding_dim = 768  # Default for nomic-embed-text
         self._use_openai = False
-        
+        self._use_ollama = False
+
         # Cache setup
         self.cache_path = self.base_path / self.CACHE_DIR
         self.cache_path.mkdir(parents=True, exist_ok=True)
         self._cache: Dict[str, np.ndarray] = {}
-    
+
     @classmethod
     async def create(
         cls,
@@ -90,12 +96,12 @@ class SemanticSearcher:
     ) -> 'SemanticSearcher':
         """
         Async factory to create and initialize SemanticSearcher.
-        
+
         Args:
             base_path: Base path for cache storage
             model_name: Embedding model name
             prefer_openai: Whether to prefer OpenAI over local models
-            
+
         Returns:
             Initialized SemanticSearcher instance
         """
@@ -103,34 +109,42 @@ class SemanticSearcher:
         await searcher._initialize_model(prefer_openai)
         await searcher._load_heuristic_embeddings()
         return searcher
-    
+
     async def _initialize_model(self, prefer_openai: bool = False):
-        """Initialize the embedding model."""
+        """Initialize the embedding model with fallback chain."""
         # Check for OpenAI API key if preferred
         if prefer_openai and OPENAI_AVAILABLE and os.environ.get('OPENAI_API_KEY'):
             self._use_openai = True
+            self.embedding_dim = 1536  # text-embedding-3-small dimension
             return
-        
-        # Try sentence-transformers
-        if SENTENCE_TRANSFORMERS_AVAILABLE:
-            try:
-                self.model = SentenceTransformer(self.model_name)
-                self.embedding_dim = self.model.get_sentence_embedding_dimension()
-                return
-            except Exception as e:
-                print(f"Warning: Failed to load sentence-transformers model: {e}")
-        
+
+        # Try Ollama first (PRIMARY)
+        if ollama_available():
+            self._embedder = OllamaEmbedder(model=self.model_name)
+            self._use_ollama = True
+            self.embedding_dim = self._embedder.embedding_dim
+            return
+
         # Fallback: use OpenAI if available
         if OPENAI_AVAILABLE and os.environ.get('OPENAI_API_KEY'):
             self._use_openai = True
+            self.embedding_dim = 1536  # text-embedding-3-small dimension
             return
-        
+
         # Final fallback: no embeddings, will use keyword matching
-        print("Warning: No embedding backend available. Using keyword fallback.")
-    
+        print("Warning: No embedding backend available (Ollama or OpenAI). Using keyword fallback.")
+
+    def _get_cache_file_path(self) -> Path:
+        """Get versioned cache file path."""
+        return self.cache_path / f'heuristic_embeddings_v{CACHE_VERSION}.json'
+
     async def _load_heuristic_embeddings(self):
         """Load cached heuristic embeddings from disk."""
-        cache_file = self.cache_path / 'heuristic_embeddings.json'
+        cache_file = self._get_cache_file_path()
+
+        # Clean up old cache files from previous versions
+        self._cleanup_old_cache()
+
         if cache_file.exists():
             try:
                 with open(cache_file, 'r') as f:
@@ -139,28 +153,47 @@ class SemanticSearcher:
                         self._cache[key] = np.array(vec)
             except Exception as e:
                 print(f"Warning: Failed to load embedding cache: {e}")
-    
+
+    def _cleanup_old_cache(self):
+        """Remove old cache files from previous versions."""
+        # Old unversioned cache file
+        old_cache = self.cache_path / 'heuristic_embeddings.json'
+        if old_cache.exists():
+            try:
+                old_cache.unlink()
+            except Exception:
+                pass
+
+        # Remove caches from older versions
+        for i in range(1, CACHE_VERSION):
+            old_versioned = self.cache_path / f'heuristic_embeddings_v{i}.json'
+            if old_versioned.exists():
+                try:
+                    old_versioned.unlink()
+                except Exception:
+                    pass
+
     async def _save_heuristic_embeddings(self):
         """Save heuristic embeddings to disk cache."""
-        cache_file = self.cache_path / 'heuristic_embeddings.json'
+        cache_file = self._get_cache_file_path()
         try:
             data = {k: v.tolist() for k, v in self._cache.items()}
             with open(cache_file, 'w') as f:
                 json.dump(data, f)
         except Exception as e:
             print(f"Warning: Failed to save embedding cache: {e}")
-    
+
     def _get_cache_key(self, text: str) -> str:
         """Generate cache key for text."""
         return hashlib.md5(text.encode()).hexdigest()
-    
+
     async def embed(self, text: str) -> np.ndarray:
         """
         Generate embedding for text.
-        
+
         Args:
             text: Text to embed
-            
+
         Returns:
             Embedding vector as numpy array
         """
@@ -168,20 +201,28 @@ class SemanticSearcher:
         cache_key = self._get_cache_key(text)
         if cache_key in self._cache:
             return self._cache[cache_key]
-        
+
         # Generate embedding
-        if self._use_openai:
+        if self._use_ollama and self._embedder:
+            embedding = await self._embed_ollama(text)
+        elif self._use_openai:
             embedding = await self._embed_openai(text)
-        elif self.model is not None:
-            embedding = self.model.encode(text, convert_to_numpy=True)
         else:
             # Fallback: simple keyword vector
             embedding = self._keyword_fallback(text)
-        
+
         # Cache and return
         self._cache[cache_key] = embedding
         return embedding
-    
+
+    async def _embed_ollama(self, text: str) -> np.ndarray:
+        """Generate embedding using Ollama."""
+        result = await self._embedder.embed_async(text)
+        if result:
+            return np.array(result)
+        # Ollama failed, fall back to keyword
+        return self._keyword_fallback(text)
+
     async def _embed_openai(self, text: str) -> np.ndarray:
         """Generate embedding using OpenAI API."""
         import openai
@@ -191,7 +232,7 @@ class SemanticSearcher:
             input=text
         )
         return np.array(response.data[0].embedding)
-    
+
     def _keyword_fallback(self, text: str) -> np.ndarray:
         """
         Simple keyword-based fallback when no embeddings available.
@@ -209,7 +250,7 @@ class SemanticSearcher:
         if norm > 0:
             vector = vector / norm
         return vector
-    
+
     def cosine_similarity(self, vec1: np.ndarray, vec2: np.ndarray) -> float:
         """Calculate cosine similarity between two vectors."""
         dot = np.dot(vec1, vec2)
@@ -218,7 +259,7 @@ class SemanticSearcher:
         if norm1 == 0 or norm2 == 0:
             return 0.0
         return dot / (norm1 * norm2)
-    
+
     async def find_relevant_heuristics(
         self,
         task: str,
@@ -228,35 +269,35 @@ class SemanticSearcher:
     ) -> List[Dict[str, Any]]:
         """
         Find heuristics semantically relevant to the task.
-        
+
         Args:
             task: Task description to match against
             threshold: Minimum similarity score (0.0-1.0)
             limit: Maximum number of results
             domain: Optional domain to filter by first
-            
+
         Returns:
             List of heuristics with similarity scores, sorted by relevance
         """
         # Get task embedding
         task_embedding = await self.embed(task)
-        
+
         # Query heuristics from database
         m = get_manager()
         heuristics = []
-        
+
         async with m:
             async with m.connection():
                 query = Heuristic.select()
-                
+
                 # Filter by domain if specified
                 if domain:
                     query = query.where(Heuristic.domain == domain)
-                
+
                 # Get all heuristics (or domain-filtered)
                 async for h in query:
                     heuristics.append(h.__data__.copy())
-        
+
         # Calculate similarity scores
         scored_heuristics = []
         for h in heuristics:
@@ -266,38 +307,38 @@ class SemanticSearcher:
                 heuristic_text += f" {h['explanation']}"
             if h.get('domain'):
                 heuristic_text += f" Domain: {h['domain']}"
-            
+
             # Get embedding
             h_embedding = await self.embed(heuristic_text)
-            
+
             # Calculate similarity
             similarity = self.cosine_similarity(task_embedding, h_embedding)
-            
+
             # Boost score based on confidence and validation
             confidence_boost = h.get('confidence', 0.5) * 0.1
             validation_boost = min(h.get('times_validated', 0) * 0.01, 0.1)
             final_score = similarity + confidence_boost + validation_boost
-            
+
             if final_score >= threshold:
                 h['_similarity'] = similarity
                 h['_final_score'] = final_score
                 scored_heuristics.append(h)
-        
+
         # Sort by final score and limit
         scored_heuristics.sort(key=lambda x: x['_final_score'], reverse=True)
         return scored_heuristics[:limit]
-    
+
     async def compute_all_heuristic_embeddings(self) -> int:
         """
         Pre-compute and cache embeddings for all heuristics.
         Call this after adding new heuristics to update the cache.
-        
+
         Returns:
             Number of heuristics processed
         """
         m = get_manager()
         count = 0
-        
+
         async with m:
             async with m.connection():
                 async for h in Heuristic.select():
@@ -307,15 +348,15 @@ class SemanticSearcher:
                         heuristic_text += f" {h.explanation}"
                     if h.domain:
                         heuristic_text += f" Domain: {h.domain}"
-                    
+
                     # Generate and cache embedding
                     await self.embed(heuristic_text)
                     count += 1
-        
+
         # Save cache to disk
         await self._save_heuristic_embeddings()
         return count
-    
+
     async def cleanup(self):
         """Clean up resources and save cache."""
         await self._save_heuristic_embeddings()

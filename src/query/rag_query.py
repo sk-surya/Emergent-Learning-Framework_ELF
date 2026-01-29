@@ -28,8 +28,10 @@ sys.path.insert(0, str(Path.home() / ".claude" / "services"))
 
 try:
     from query.config_loader import get_base_path
+    from query.ollama_embedder import OllamaEmbedder
 except ImportError:
     from config_loader import get_base_path
+    from ollama_embedder import OllamaEmbedder
 
 try:
     from vram_manager import VRAMClient, VRAMManager
@@ -52,34 +54,6 @@ try:
 except ImportError:
     RERANKER_AVAILABLE = False
     CrossEncoder = None
-
-
-class OllamaEmbedder:
-    """Embed text using Ollama's embedding models."""
-
-    def __init__(self, model: str = "nomic-embed-text", base_url: str = None):
-        self.model = model
-        self.base_url = base_url or os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
-
-    def embed(self, text: str) -> Optional[List[float]]:
-        """Get embedding for a single text."""
-        try:
-            data = json.dumps({"model": self.model, "prompt": text}).encode()
-            req = urllib.request.Request(
-                f"{self.base_url}/api/embeddings",
-                data=data,
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                result = json.loads(resp.read().decode())
-                return result.get("embedding")
-        except Exception as e:
-            print(f"Embedding error: {e}", file=sys.stderr)
-            return None
-
-    def embed_batch(self, texts: List[str]) -> List[Optional[List[float]]]:
-        """Get embeddings for multiple texts."""
-        return [self.embed(t) for t in texts]
 
 
 class RAGQuerySystem:

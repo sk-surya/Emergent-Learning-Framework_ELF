@@ -508,6 +508,39 @@ install_git_hooks() {
     fi
 }
 
+install_ollama() {
+    # Install Ollama and pull the embedding model
+    echo "[ELF] Checking Ollama installation..."
+
+    if command -v ollama &> /dev/null; then
+        echo "[ELF] Ollama is already installed"
+
+        # Check if nomic-embed-text model is available
+        if ollama list 2>/dev/null | grep -q "nomic-embed-text"; then
+            echo "[ELF] nomic-embed-text model is ready"
+        else
+            echo "[ELF] Pulling nomic-embed-text model (this may take a moment)..."
+            if ollama pull nomic-embed-text 2>&1 | grep -v "pulling"; then
+                echo "[ELF] nomic-embed-text model installed"
+            else
+                echo "[ELF] Warning: Could not pull nomic-embed-text model"
+                echo "[ELF] You can install it manually with: ollama pull nomic-embed-text"
+            fi
+        fi
+    else
+        echo "[ELF] Ollama is not installed"
+        echo "[ELF] For semantic search, install Ollama:"
+        echo ""
+        echo "    curl -fsSL https://ollama.com/install.sh | sh"
+        echo ""
+        echo "[ELF] Then pull the embedding model:"
+        echo ""
+        echo "    ollama pull nomic-embed-text"
+        echo ""
+        echo "[ELF] ELF will use keyword fallback until Ollama is available"
+    fi
+}
+
 seed_golden_rules() {
     # Seed golden rules from markdown template into database
     local seed_script="$ELF_DIR/scripts/seed_golden_rules.py"
@@ -575,6 +608,7 @@ case "$MODE" in
         install_settings
         install_git_hooks
         seed_golden_rules
+        install_ollama
         echo "[ELF] Fresh install complete"
         ;;
 
@@ -601,6 +635,7 @@ case "$MODE" in
         install_settings
         install_git_hooks
         seed_golden_rules
+        install_ollama
         ;;
 
     replace)
@@ -615,6 +650,7 @@ case "$MODE" in
         install_settings
         install_git_hooks
         seed_golden_rules
+        install_ollama
         echo "[ELF] Replaced config (backup: CLAUDE.md.backup)"
         ;;
 
@@ -628,6 +664,7 @@ case "$MODE" in
         install_settings
         install_git_hooks
         seed_golden_rules
+        install_ollama
         ;;
 
     interactive|*)
@@ -668,6 +705,7 @@ case "$MODE" in
         install_settings
         install_git_hooks
         seed_golden_rules
+        install_ollama
         echo ""
         echo "Setup complete!"
         ;;
