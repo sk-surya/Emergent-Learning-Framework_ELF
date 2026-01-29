@@ -1,0 +1,388 @@
+ELF SEMANTIC MEMORY - SYSTEM ARCHITECTURE
+═════════════════════════════════════════════════════════════════════════════
+
+OVERVIEW
+────────
+
+The semantic memory system adds vector-based recall to ELF, enabling Claude
+to find relevant learnings by semantic similarity rather than keyword matching.
+
+
+COMPONENT DIAGRAM
+─────────────────
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          CLAUDE CODE SESSION                             │
+│                                                                          │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  1. User: "How do I optimize Docker builds?"                   │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                    │                                     │
+│                                    ▼                                     │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  2. UserPromptSubmit Hook                                       │    │
+│  │     - Extracts prompt text                                      │    │
+│  │     - Queries semantic daemon via HTTP                          │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                    │                                     │
+└────────────────────────────────────┼─────────────────────────────────────┘
+                                     │
+                                     │ HTTP POST /recall
+                                     │ {"query": "optimize Docker builds"}
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                      SEMANTIC MEMORY DAEMON                              │
+│                      (Flask @ localhost:8741)                            │
+│                                                                          │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  3. Daemon receives query                                       │    │
+│  │     - Calls Ollama for embedding                                │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                    │                                     │
+└────────────────────────────────────┼─────────────────────────────────────┘
+                                     │
+                                     │ HTTP POST /api/embeddings
+                                     │ {"model": "nomic-embed-text",
+                                     │  "prompt": "optimize Docker builds"}
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                           OLLAMA SERVICE                                 │
+│                      (localhost:11434)                                   │
+│                                                                          │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  4. Generate 768-dimensional embedding vector                   │    │
+│  │     - nomic-embed-text model                                    │    │
+│  │     - Returns: [0.123, -0.456, 0.789, ... 768 dimensions]      │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                    │                                     │
+└────────────────────────────────────┼─────────────────────────────────────┘
+                                     │
+                                     │ Returns embedding vector
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                      SEMANTIC MEMORY DAEMON                              │
+│                                                                          │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  5. Compute similarity against all stored learnings             │    │
+│  │     - Load all embeddings from database                         │    │
+│  │     - Calculate cosine similarity for each                      │    │
+│  │     - Filter by minSimilarity threshold (0.45)                  │    │
+│  │     - Sort by similarity, return top 3                          │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                    │                                     │
+└────────────────────────────────────┼─────────────────────────────────────┘
+                                     │
+                                     │ Query SQLite
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                      SQLITE DATABASE (WAL MODE)                          │
+│                   semantic-memory.db                                     │
+│                                                                          │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  learnings table                                                │    │
+│  │  ───────────────                                                │    │
+│  │  id | type           | content          | embedding | confidence│    │
+│  │  ───┼────────────────┼──────────────────┼───────────┼──────────│    │
+│  │  1  | WORKING_SOLUTION| Use buildx --load| [0.1,...]| 0.95      │    │
+│  │  2  | GOTCHA          | Docker cache...  | [0.2,...]| 0.90      │    │
+│  │  3  | PATTERN         | Multi-stage...   | [0.3,...]| 0.85      │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                    │                                     │
+└────────────────────────────────────┼─────────────────────────────────────┘
+                                     │
+                                     │ Returns matching rows
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                      SEMANTIC MEMORY DAEMON                              │
+│                                                                          │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  6. Format results as JSON                                      │    │
+│  │     {                                                           │    │
+│  │       "memories": [                                             │    │
+│  │         {"type": "WORKING_SOLUTION",                            │    │
+│  │          "content": "Use docker buildx --load...",              │    │
+│  │          "similarity": 0.847}                                   │    │
+│  │       ],                                                        │    │
+│  │       "count": 1                                                │    │
+│  │     }                                                           │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                    │                                     │
+└────────────────────────────────────┼─────────────────────────────────────┘
+                                     │
+                                     │ HTTP 200 OK with JSON
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          CLAUDE CODE SESSION                             │
+│                                                                          │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  7. UserPromptSubmit Hook formats as XML                        │    │
+│  │                                                                 │    │
+│  │     <recalled-learnings>                                        │    │
+│  │       <memory type="WORKING_SOLUTION" similarity="0.847">       │    │
+│  │         <content>Use docker buildx --load...</content>          │    │
+│  │       </memory>                                                 │    │
+│  │     </recalled-learnings>                                       │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                    │                                     │
+│                                    ▼                                     │
+│  ┌────────────────────────────────────────────────────────────────┐    │
+│  │  8. Claude receives context with recalled learnings             │    │
+│  │                                                                 │    │
+│  │     User prompt: "How do I optimize Docker builds?"             │    │
+│  │     + Recalled learning: "Use docker buildx --load..."          │    │
+│  │                                                                 │    │
+│  │     → Claude applies institutional knowledge in response        │    │
+│  └────────────────────────────────────────────────────────────────┘    │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────┘
+
+
+DATA FLOW: STORING A LEARNING
+──────────────────────────────
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│  Learning Source (PreCompact hook or manual API call)                   │
+│                                                                          │
+│  POST /store                                                            │
+│  {                                                                      │
+│    "type": "WORKING_SOLUTION",                                          │
+│    "content": "Use bun instead of npm for faster installs",             │
+│    "context": "JavaScript/TypeScript projects",                         │
+│    "confidence": 0.95                                                   │
+│  }                                                                      │
+└────────────────────────────────────────────────────────────────────────┘
+                                     │
+                                     ▼
+                         Generate embedding via Ollama
+                                     │
+                                     ▼
+                         Check for duplicates (cosine > 0.92)
+                                     │
+                          ┌──────────┴──────────┐
+                          │                     │
+                      Duplicate?              Unique?
+                          │                     │
+                          ▼                     ▼
+                  Return duplicate       Store in database
+                  status with ID         with embedding
+                                               │
+                                               ▼
+                                        Return success
+                                        with new ID
+
+
+TRANSCRIPT PRESERVATION FLOW
+────────────────────────────
+
+Context Window Full OR Session Ends
+            │
+            ▼
+PreCompact.sh or Stop.sh hook fires
+            │
+            ▼
+Export transcript.jsonl to ~/.claude/transcripts/TIMESTAMP-SESSION_ID/
+            │
+            ▼
+Convert JSONL to markdown (Python script)
+            │
+            ▼
+Write metadata.json (session info, paths, status)
+            │
+            ▼
+Output instructions for Claude to extract learnings
+            │
+            ▼
+Claude reads transcript and extracts:
+  - WORKING_SOLUTION
+  - GOTCHA
+  - PATTERN
+  - DECISION
+  - FAILURE
+  - PREFERENCE
+  - HEURISTIC
+            │
+            ▼
+For each learning: POST /store
+            │
+            ▼
+Update extraction-status.json
+
+
+FILE LOCATIONS
+──────────────
+
+~/.claude/emergent-learning/
+├── semantic/                    # Semantic memory system
+│   ├── daemon.py               # Flask server (main component)
+│   ├── config.json             # Configuration
+│   ├── semantic-memory.db      # SQLite database with vectors
+│   ├── daemon.log              # Runtime logs
+│   ├── daemon.pid              # Process ID when running
+│   ├── start-daemon.sh         # Startup script
+│   ├── install.sh              # Installation script
+│   ├── test-semantic.sh        # Test suite
+│   ├── migrate-heuristics.sh   # Migration utility
+│   ├── README.md               # Full documentation
+│   ├── QUICKSTART.md           # Quick start guide
+│   ├── IMPLEMENTATION.md       # Implementation details
+│   └── DEPLOYMENT_CHECKLIST.md # Deployment guide
+│
+├── hooks/
+│   └── semantic-hooks/         # Hook implementations
+│       ├── UserPromptSubmit.sh # Inject memories on every prompt
+│       ├── PreCompact.sh       # Capture transcript on compaction
+│       └── Stop.sh             # Capture transcript on exit
+│
+└── logs/
+    └── semantic-daemon.log     # Systemd service logs
+
+~/.claude/hooks/                # Active hooks (symlinks)
+├── UserPromptSubmit.sh -> ../emergent-learning/hooks/semantic-hooks/UserPromptSubmit.sh
+├── PreCompact.sh -> ../emergent-learning/hooks/semantic-hooks/PreCompact.sh
+└── Stop.sh -> ../emergent-learning/hooks/semantic-hooks/Stop.sh
+
+~/.claude/transcripts/          # Exported session transcripts
+└── YYYY-MM-DD-HHMMSS-SESSION_ID/
+    ├── transcript.jsonl        # Raw JSONL from Claude Code
+    ├── transcript.md           # Converted markdown
+    ├── metadata.json           # Session metadata
+    └── extraction-status.json  # Learning extraction status
+
+
+API ENDPOINTS
+─────────────
+
+GET /health
+  Returns: {"status": "ok|degraded", "ollama": bool, "database": bool}
+
+GET /stats
+  Returns: {"total_learnings": int, "by_type": dict, "last_7_days": int}
+
+POST /recall
+  Body: {"query": str, "minSimilarity": float, "maxResults": int}
+  Returns: {"memories": [<learning>...], "count": int}
+
+POST /store
+  Body: {"type": str, "content": str, "context": str, "confidence": float}
+  Returns: {"status": "stored|duplicate", "id": int}
+
+POST /migrate-from-heuristics
+  Returns: {"status": "migration_complete", "migrated": int, "duplicates": int}
+
+
+PERFORMANCE CHARACTERISTICS
+───────────────────────────
+
+Recall Latency:     50-200ms (depends on DB size)
+Storage per Learning: ~3 KB (content + 768-dim vector)
+Database Scale:     Linear scan, fine up to 10k learnings
+Concurrent Access:  Safe via SQLite WAL mode
+Daemon Memory:      ~50-100 MB baseline
+Ollama Memory:      ~500 MB-1 GB (model in RAM)
+
+
+CONFIGURATION OPTIONS
+─────────────────────
+
+config.json:
+  embeddingModel:      "nomic-embed-text" - Ollama model to use
+  minSimilarity:       0.45 - Minimum cosine similarity for recall
+  maxResults:          3 - Max memories to return per query
+  duplicateThreshold:  0.92 - Similarity threshold for duplicate detection
+  timeoutMs:           2500 - Ollama request timeout
+  port:                8741 - Daemon HTTP port
+
+Environment Variables:
+  CLAUDE_DAEMON_HOST:  Override daemon host (default: 127.0.0.1)
+  CLAUDE_DAEMON_PORT:  Override daemon port (default: 8741)
+
+
+SECURITY CONSIDERATIONS
+───────────────────────
+
+✓ Daemon binds to localhost only (not exposed externally)
+✓ No authentication required (local-only access model)
+✓ SQLite database has file permissions (user-only read/write)
+✓ No sensitive data in logs (queries/content may be logged)
+✓ Transcripts stored in user home directory (not world-readable)
+
+⚠ Transcripts contain full conversation history (PII risk)
+⚠ Learnings stored in plaintext in database
+⚠ No encryption at rest (SQLite plaintext)
+
+
+INTEGRATION POINTS
+──────────────────
+
+With ELF:
+  - Can migrate from memory/heuristics.db
+  - Complements existing query system (query/query.py)
+  - Could integrate with dashboard (future)
+  - Hooks replace/enhance existing UserPromptSubmit/PreCompact
+
+With Claude Code:
+  - Uses official hook API (UserPromptSubmit, PreCompact, Stop)
+  - Injects context via hookSpecificOutput.additionalContext
+  - Reads transcriptPath from hook input
+
+With Ollama:
+  - Embedding model: nomic-embed-text (768 dimensions)
+  - API endpoint: http://localhost:11434/api/embeddings
+  - Model size: 274 MB
+
+
+FUTURE ENHANCEMENTS
+───────────────────
+
+Short Term:
+  □ Background learning extraction worker
+  □ Better error handling and logging
+  □ Metrics endpoint (prometheus-style)
+
+Medium Term:
+  □ Semantic clustering visualization
+  □ Time-decay for confidence scores
+  □ User feedback loop (thumbs up/down)
+  □ Learning deduplication and merging
+
+Long Term:
+  □ ELF dashboard integration
+  □ Multi-model support (other embeddings)
+  □ Vector index for faster search (FAISS/Annoy)
+  □ Active learning (suggest what to capture)
+
+
+TROUBLESHOOTING
+───────────────
+
+Daemon won't start:
+  1. Check Ollama: curl http://localhost:11434/api/tags
+  2. Check model: ollama list | grep nomic-embed-text
+  3. Check port: lsof -i :8741
+  4. Check logs: tail -f ~/.claude/emergent-learning/semantic/daemon.log
+
+No memories recalled:
+  1. Check daemon: curl http://localhost:8741/health
+  2. Check database: curl http://localhost:8741/stats
+  3. Try lower threshold in config.json
+  4. Verify hooks are linked: ls -la ~/.claude/hooks/
+
+Hooks not firing:
+  1. Check symlinks: ls -la ~/.claude/hooks/
+  2. Check permissions: ls -l ~/.claude/emergent-learning/hooks/semantic-hooks/
+  3. Test manually: echo '{"hookInput":{"userPrompt":"test"}}' | ~/.claude/hooks/UserPromptSubmit.sh
+
+Poor recall quality:
+  1. Review stored learnings (query with low threshold)
+  2. Adjust minSimilarity in config.json
+  3. Check embedding model version: ollama list
+  4. Store more specific learnings with better context
+
+
+═════════════════════════════════════════════════════════════════════════════
+End of Architecture Documentation

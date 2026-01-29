@@ -1,0 +1,23 @@
+[Unit]
+Description=ELF Semantic Memory Daemon
+After=network.target ollama.service
+Wants=ollama.service
+
+[Service]
+Type=simple
+User=%i
+WorkingDirectory=%h/.claude/emergent-learning/semantic
+ExecStart=/usr/bin/python3 %h/.claude/emergent-learning/semantic/daemon.py
+Restart=on-failure
+RestartSec=5s
+
+# Logging
+StandardOutput=append:%h/.claude/emergent-learning/logs/semantic-daemon.log
+StandardError=append:%h/.claude/emergent-learning/logs/semantic-daemon.log
+
+# Resource limits
+MemoryLimit=512M
+CPUQuota=50%
+
+[Install]
+WantedBy=default.target
